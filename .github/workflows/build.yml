@@ -19,14 +19,14 @@ jobs:
 
       - name: Install required package
         run: |
+          echo "deb http://archive.ubuntu.com/ubuntu jammy universe" | sudo tee /etc/apt/sources.list.d/jammy.list
           sudo apt-get update
           sudo apt-get install -y \
             build-essential git libssl-dev bc flex bison \
             libncurses5-dev libncurses-dev cpio zip unzip \
             python3 curl rsync kmod libelf-dev \
             lz4 tar openssl python3-pip \
-            gcc clang
-          wget http://security.ubuntu.com/ubuntu/pool/universe/n/ncurses/libtinfo5_6.3-2ubuntu0.1_amd64.deb && sudo dpkg -i libtinfo5_6.3-2ubuntu0.1_amd64.deb
+            gcc clang libtinfo5
 
       - name: Setting permission
         run: |
@@ -36,16 +36,21 @@ jobs:
       - name: Set SELinux to Permissive
         run: |
           sed -i 's/selinux_enforcing = 1;/selinux_enforcing = 0;/g' security/selinux/hooks.c
-          for cfg in arch/arm64/configs/*${{ matrix.model }}* arch/arm64/configs/exynos9820*; do
+          for cfg in arch/arm64/configs/exynos9820-beyond2lte_defconfig arch/arm64/configs/exynos9820.config; do
             if [ -f "$cfg" ]; then
               sed -i 's/CONFIG_SECURITY_SELINUX_ALWAYS_ENFORCE=y/# CONFIG_SECURITY_SELINUX_ALWAYS_ENFORCE is not set/g' "$cfg"
               sed -i 's/CONFIG_ALWAYS_ENFORCE=y/# CONFIG_ALWAYS_ENFORCE is not set/g' "$cfg"
               sed -i 's/androidboot.selinux=enforcing/androidboot.selinux=permissive/g' "$cfg"
-              grep -q "CONFIG_SECURITY_SELINUX_DEVELOP=" "$cfg" && sed -i 's/CONFIG_SECURITY_SELINUX_DEVELOP=.*/CONFIG_SECURITY_SELINUX_DEVELOP=y/g' "$cfg" || echo "CONFIG_SECURITY_SELINUX_DEVELOP=y" >> "$cfg"
-              grep -q "CONFIG_SECURITY_SELINUX_BOOTPARAM=" "$cfg" && sed -i 's/CONFIG_SECURITY_SELINUX_BOOTPARAM=.*/CONFIG_SECURITY_SELINUX_BOOTPARAM=y/g' "$cfg" || echo "CONFIG_SECURITY_SELINUX_BOOTPARAM=y" >> "$cfg"
-              grep -q "CONFIG_SECURITY_SELINUX_BOOTPARAM_VALUE=" "$cfg" && sed -i 's/CONFIG_SECURITY_SELINUX_BOOTPARAM_VALUE=.*/CONFIG_SECURITY_SELINUX_BOOTPARAM_VALUE=0/g' "$cfg" || echo "CONFIG_SECURITY_SELINUX_BOOTPARAM_VALUE=0" >> "$cfg"
+              sed -i '/CONFIG_SECURITY_SELINUX_DEVELOP/d' "$cfg"
+              sed -i '/CONFIG_SECURITY_SELINUX_BOOTPARAM/d' "$cfg"
+              echo "CONFIG_SECURITY_SELINUX_DEVELOP=y" >> "$cfg"
+              echo "CONFIG_SECURITY_SELINUX_BOOTPARAM=y" >> "$cfg"
+              echo "CONFIG_SECURITY_SELINUX_BOOTPARAM_VALUE=0" >> "$cfg"
             fi
           done
+          if [ -f "prebuilts/AIK/split_img/boot.img-cmdline" ]; then
+            sed -i 's/androidboot.selinux=enforcing/androidboot.selinux=permissive/g' prebuilts/AIK/split_img/boot.img-cmdline
+          fi
 
       - name: Cooking Kernel
         run: ./build.sh ${{ matrix.model }} ${{ matrix.mode }}
