@@ -1,0 +1,105 @@
+name: Build S10+ Exynos9820 KSU-Next
+
+on:
+  workflow_dispatch:
+    inputs:
+      defconfig:
+        description: "Nama file defconfig di dalam arch/arm64/configs/"
+        required: true
+        default: "exynos9820-beyond2lte_defconfig"
+
+jobs:
+  build:
+    runs-on: ubuntu-22.04
+    timeout-minutes: 90
+    steps:
+      - name: Checkout kernel source with submodules
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 1
+          submodules: recursive
+
+      - name: Install build dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            build-essential git bc bison flex libssl-dev libelf-dev \
+            libncurses-dev cpio python3 python-is-python3 curl unzip zip \
+            rsync lz4 xz-utils clang lld llvm \
+            gcc-aarch64-linux-gnu gcc-arm-linux-gnueabi
+
+      - name: Inspect defconfig and KernelSU-Next setup
+        env:
+          DEFCONFIG: ${{ inputs.defconfig }}
+        run: |
+          echo "=== KernelSU-Next folder ==="
+          ls -la KernelSU-Next/ || true
+          echo "=== drivers/kernelsu ==="
+          ls -la drivers/kernelsu || true
+          echo "=== Kconfig reference ==="
+          grep -rn "kernelsu" drivers/Kconfig drivers/Makefile || true
+          echo "=== Target defconfig check ==="
+          if [ ! -f "arch/arm64/configs/$DEFCONFIG" ]; then
+            echo "ERROR: arch/arm64/configs/$DEFCONFIG tidak ditemukan!"
+            echo "Daftar defconfig terkait beyond2lte / 9820:"
+            find arch/arm64/configs -maxdepth 2 \( -iname "*beyond2lte*" -o -iname "*9820*" \)
+            exit 1
+          fi
+          echo "OK: Menggunakan arch/arm64/configs/$DEFCONFIG"
+
+      - name: Configure and compile kernel
+        env:
+          DEFCONFIG: ${{ inputs.defconfig }}
+        run: |
+          set -eo pipefail
+          export ARCH=arm64
+          export SUBARCH=arm64
+
+          make O=out "$DEFCONFIG"
+          make -j"$(nproc)" O=out \
+            CC=clang \
+            LD=ld.lld \
+            AR=llvm-ar \
+            NM=llvm-nm \
+            OBJCOPY=llvm-objcopy \
+            OBJDUMP=llvm-objdump \
+            STRIP=llvm-strip \
+            CLANG_TRIPLE=aarch64-linux-gnu- \
+            CROSS_COMPILE=aarch64-linux-gnu- \
+            CROSS_COMPILE_ARM32=arm-linux-gnueabi- \
+            2>&1 | tee build.log
+
+      - name: Inspect boot outputs
+        if: success()
+        run: |
+          ls -lh out/arch/arm64/boot/ || true
+          ls -lh out/arch/arm64/boot/dts/exynos/ || true
+
+      - name: Package flashable AnyKernel3 zip
+        if: success()
+        run: |
+          set -eo pipefail
+          git clone --depth=1 https://github.com/osm0sis/AnyKernel3.git AnyKernel3
+          cp out/arch/arm64/boot/Image AnyKernel3/
+
+          (
+            cd AnyKernel3
+            sed -i 's|^device\.name1=.*|device.name1=beyond2lte|' anykernel.sh
+            sed -i 's|^device\.name[2-5]=.*||' anykernel.sh
+            sed -i 's|^block=.*|block=auto;|' anykernel.sh
+            sed -i 's|^is_slot_device=.*|is_slot_device=0;|' anykernel.sh
+            sed -i 's|^ramdisk_compression=.*|ramdisk_compression=auto;|' anykernel.sh
+
+            zip -r9 "$GITHUB_WORKSPACE/S10p-Exynos9820-ksunext.zip" . \
+              -x ".git*" "README.md" "*placeholder"
+          )
+
+      - name: Upload flashable zip and build log
+        uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: s10p-kernel-artifact
+          if-no-files-found: warn
+          path: |
+            S10p-Exynos9820-ksunext.zip
+            build.log
