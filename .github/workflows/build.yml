@@ -19,6 +19,32 @@ jobs:
           fetch-depth: 1
           submodules: recursive
 
+      - name: Unshallow KernelSU-Next and check version info
+        run: |
+          set -eo pipefail
+          if [ -e KernelSU-Next/.git ]; then
+            if [ "$(git -C KernelSU-Next rev-parse --is-shallow-repository)" = "true" ]; then
+              git -C KernelSU-Next fetch --unshallow --tags --force || git -C KernelSU-Next fetch --depth=10000 --tags --force || true
+            else
+              git -C KernelSU-Next fetch --tags --force || true
+            fi
+            echo "=== Remote origin ==="
+            git -C KernelSU-Next remote -v
+            echo "=== Commit HEAD ==="
+            git -C KernelSU-Next log -1 --oneline
+            echo "=== Total commit ==="
+            git -C KernelSU-Next rev-list --count HEAD
+            echo "=== Exact tag ==="
+            git -C KernelSU-Next describe --tags --exact-match 2>/dev/null || echo "(tidak ada exact tag)"
+            echo "=== Tag terdekat ==="
+            git -C KernelSU-Next describe --tags --abbrev=0 2>/dev/null || echo "(tidak ada tag)"
+            echo "=== Rumus versi di Kbuild/Makefile ==="
+            grep -nE "KSU_VERSION|KSU_GIT" KernelSU-Next/kernel/Kbuild KernelSU-Next/kernel/Makefile 2>/dev/null | head -n 30 || true
+          else
+            echo "ERROR: Folder KernelSU-Next bukan repo Git yang valid!"
+            exit 1
+          fi
+
       - name: Install build dependencies
         run: |
           sudo apt-get update
